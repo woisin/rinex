@@ -35,6 +35,27 @@ impl Header {
         self.format_comments(w)?;
         self.format_rinex_dependent(w)?;
 
+        for dcb in self.dcb_compensations.iter() {
+            writeln!(
+                w,
+                "{}",
+                fmt_rinex(
+                    &format!("{:x} {:<18}{}", dcb.constellation, dcb.program, dcb.url),
+                    "SYS / DCBS APPLIED"
+                )
+            )?;
+        }
+        for pcv in self.pcv_compensations.iter() {
+            writeln!(
+                w,
+                "{}",
+                fmt_rinex(
+                    &format!("{:x} {:<18}{}", pcv.constellation, pcv.program, pcv.url),
+                    "SYS / PCVS APPLIED"
+                )
+            )?;
+        }
+
         if let Some(rcvr) = &self.rcvr {
             rcvr.format(w)?;
         }
@@ -211,7 +232,13 @@ impl Header {
                     w,
                     "{}",
                     fmt_rinex(
-                        &format!("{:6}.{:02}           CLOCK DATA", major, minor),
+                        &match self.constellation {
+                            Some(c) => format!(
+                                "{:6}.{:02}           {:<20}{:x}",
+                                major, minor, "CLOCK DATA", c
+                            ),
+                            None => format!("{:6}.{:02}           CLOCK DATA", major, minor),
+                        },
                         "RINEX VERSION / TYPE"
                     )
                 )?;
@@ -234,7 +261,7 @@ impl Header {
         } else if let Some(meteo) = &self.meteo {
             meteo.format(w)
         } else if let Some(clock) = &self.clock {
-            clock.format(w)
+            clock.format(w, self.version)
         } else if let Some(antex) = &self.antex {
             antex.format(w)
         } else {

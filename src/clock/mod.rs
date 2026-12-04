@@ -1,6 +1,7 @@
 //! RINEX Clock files parser & analysis
 pub mod record;
 
+use record::fmt_e19;
 pub use record::{ClockKey, ClockProfile, ClockProfileType, ClockType, Record};
 
 use std::{
@@ -91,15 +92,57 @@ impl WorkClock {
 
 impl HeaderFields {
     /// Formats [HeaderFields] into [BufWriter].
-    pub(crate) fn format<W: Write>(&self, w: &mut BufWriter<W>) -> Result<(), FormattingError> {
-        write!(w, "{:6}", self.codes.len())?;
-
-        for (nth, code) in self.codes.iter().enumerate() {
-            write!(w, "{:6}", code,)?;
-
-            if nth % 9 == 8 {
-                writeln!(w, "# / TYPES OF DATA\n      ")?;
+    pub(crate) fn format<W: Write>(
+        &self,
+        w: &mut BufWriter<W>,
+        version: Version,
+    ) -> Result<(), FormattingError> {
+        if let Some(site) = &self.site {
+            let domes = self.domes.map(|d| d.to_string()).unwrap_or_default();
+            writeln!(
+                w,
+                "{}",
+                fmt_rinex(&format!("{:<4} {}", site, domes), "STATION NAME / NUM")
+            )?;
+        }
+        if let Some(r) = &self.ref_clock {
+            writeln!(w, "{}", fmt_rinex(r, "STATION CLK REF"))?;
+        }
+        if self.igs.is_some() || self.full_name.is_some() {
+            writeln!(
+                w,
+                "{}",
+                fmt_rinex(
+                    &format!(
+                        "{:<5}{}",
+                        self.igs.as_deref().unwrap_or(""),
+                        self.full_name.as_deref().unwrap_or("")
+                    ),
+                    "ANALYSIS CENTER"
+                )
+            )?;
+        }
+        let modern = version >= Version { major: 3, minor: 4 };
+        for clk in self.work_clock.iter() {
+            let domes = clk.domes.map(|d| d.to_string()).unwrap_or_default();
+            let cst = clk.constraint.map(fmt_e19).transpose()?.unwrap_or_default();
+            let line = if modern {
+                format!("{:<10}{:<10}{:>40}", clk.name, domes, cst)
+            } else {
+                format!("{:<4} {:<35}{:>20}", clk.name, domes, cst)
+            };
+            writeln!(w, "{}", fmt_rinex(&line, "ANALYSIS CLK REF"))?;
+        }
+        if !self.codes.is_empty() {
+            let mut line = format!("{:6}", self.codes.len());
+            for (nth, code) in self.codes.iter().enumerate() {
+                if nth > 0 && nth % 9 == 0 {
+                    writeln!(w, "{}", fmt_rinex(&line, "# / TYPES OF DATA"))?;
+                    line = String::from("      ");
+                }
+                line.push_str(&format!("{:>6}", code.to_string()));
             }
+            writeln!(w, "{}", fmt_rinex(&line, "# / TYPES OF DATA"))?;
         }
 
         // possible timescale
