@@ -1,4 +1,5 @@
 use crate::{
+    clock::record::fmt_epoch as fmt_clock_epoch,
     hatanaka::Compressor,
     meteo::format as format_meteo_observations,
     navigation::format as format_navigation,
@@ -39,6 +40,14 @@ impl Record {
             format_meteo_observations(w, rec, header)
         } else if let Some(rec) = self.as_nav() {
             format_navigation(w, rec, header)
+        } else if let Some(rec) = self.as_clock() {
+            for (epoch, keys) in rec.iter() {
+                for (key, profile) in keys.iter() {
+                    let line = fmt_clock_epoch(header.version, epoch, key, profile)?;
+                    w.write_all(line.as_bytes())?;
+                }
+            }
+            Ok(())
         } else {
             Ok(())
         }
