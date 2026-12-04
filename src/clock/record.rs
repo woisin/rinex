@@ -4,6 +4,7 @@ use std::{collections::BTreeMap, str::FromStr};
 
 use crate::{
     epoch::parse_in_timescale as parse_epoch_in_timescale,
+    error::FormattingError,
     prelude::{Epoch, ParsingError, TimeScale, Version, SV},
 };
 
@@ -265,48 +266,87 @@ pub(crate) fn parse_epoch(
     ))
 }
 
-/// Writes epoch into stream
-pub(crate) fn fmt_epoch(epoch: &Epoch, key: &ClockKey, prof: &ClockProfile) -> String {
-    let mut lines = String::with_capacity(60);
-    let (y, m, d, hh, mm, ss, _) = epoch.to_gregorian_utc();
+/// Formats a floating point value as `E19.12` in the Fortran style
+/// (`-0.123456789012E+00`), as expected by Clock RINEX.
+/// A NaN or infinite value cannot be represented and is an error: it is never
+/// written as zero.
+pub(crate) fn fmt_e19(v: f64) -> Result<String, FormattingError> {
+    if !v.is_finite() {
+        return Err(FormattingError::NonFiniteValue);
+    }
+    if v == 0.0 {
+        return Ok(format!("{:>19}", "0.000000000000E+00"));
+    }
+    let s = format!("{:.11e}", v.abs());
+    let (mant, exp) = s.split_once('e').unwrap_or((&s, "0"));
+    let exp = exp.parse::<i32>().unwrap_or(0) + 1;
+    let digits = mant.replace('.', "");
+    let sign = if v < 0.0 { "-" } else { "" };
+    Ok(format!(
+        "{:>19}",
+        format!(
+            "{}0.{}E{}{:02}",
+            sign,
+            digits,
+            if exp < 0 { '-' } else { '+' },
+            exp.abs()
+        )
+    ))
+}
 
-    let mut n = 1;
-    if prof.drift.is_some() {
-        n += 1;
-    }
-    if prof.drift_dev.is_some() {
-        n += 1;
-    }
-    if prof.drift_change.is_some() {
-        n += 1;
-    }
-    if prof.drift_change_dev.is_some() {
-        n += 1;
-    }
+/// Formats one Clock RINEX data entry (one to several lines, each terminated by `\n`)
+/// following the layout of `version`: modern (V3.04+) wide station
+/// name field, or the older 5 byte one.
+pub(crate) fn fmt_epoch(
+    version: Version,
+    epoch: &Epoch,
+    key: &ClockKey,
+    prof: &ClockProfile,
+) -> Result<String, FormattingError> {
+    let modern = version >= Version { major: 3, minor: 4 };
+    let (y, m, d, hh, mm, ss, ns) = epoch.to_gregorian(epoch.time_scale);
+    let secs = ss as f64 + ns as f64 * 1.0E-9;
 
-    lines.push_str(&format!(
-        "{} {}  {} {:02} {:02} {:02} {:02} {:02}.000000  {}   {:.12E}",
-        key.profile_type, key.clock_type, y, m, d, hh, mm, ss, n, prof.bias
-    ));
+    let mut values = vec![prof.bias];
+    values.extend(prof.bias_dev);
+    values.extend(prof.drift);
+    values.extend(prof.drift_dev);
+    values.extend(prof.drift_change);
+    values.extend(prof.drift_change_dev);
 
-    if let Some(sigma) = prof.bias_dev {
-        lines.push_str(&format!("{:.13E} ", sigma));
+    let name = key.clock_type.to_string();
+    let mut out = if modern {
+        format!(
+            "{} {:<10}{:04} {:02} {:02} {:02} {:02} {:09.6}",
+            key.profile_type, name, y, m, d, hh, mm, secs
+        )
+    } else {
+        format!(
+            "{} {:<5}{:04} {:02} {:02} {:02} {:02}{:>10.6}",
+            key.profile_type, name, y, m, d, hh, mm, secs
+        )
+    };
+    out.push_str(&format!("{:>3}", values.len()));
+
+    let (first, rest) = values.split_at(values.len().min(2));
+    out.push_str("   ");
+    out.push_str(&join_e19(first)?);
+    out.push('\n');
+    for chunk in rest.chunks(4) {
+        out.push_str("   ");
+        out.push_str(&join_e19(chunk)?);
+        out.push('\n');
     }
-    lines.push('\n');
-    if let Some(drift) = prof.drift {
-        lines.push_str(&format!("   {:.13E} ", drift));
-        if let Some(sigma) = prof.drift_dev {
-            lines.push_str(&format!("{:.13E} ", sigma));
-        }
-        if let Some(drift_change) = prof.drift_change {
-            lines.push_str(&format!("{:.13E} ", drift_change));
-        }
-        if let Some(sigma) = prof.drift_change_dev {
-            lines.push_str(&format!("{:.13E} ", sigma));
-        }
-        lines.push('\n');
-    }
-    lines
+    Ok(out)
+}
+
+/// Formats values with [fmt_e19], separated by a space.
+fn join_e19(values: &[f64]) -> Result<String, FormattingError> {
+    Ok(values
+        .iter()
+        .map(|v| fmt_e19(*v))
+        .collect::<Result<Vec<_>, _>>()?
+        .join(" "))
 }
 
 #[cfg(feature = "processing")]
@@ -391,6 +431,22 @@ mod test {
     use crate::prelude::SV;
     use crate::version::Version;
     use std::str::FromStr;
+
+    #[test]
+    fn e19_formatting() {
+        assert_eq!(fmt_e19(0.0).unwrap(), " 0.000000000000E+00");
+        assert_eq!(fmt_e19(-1.5e-9).unwrap(), "-0.150000000000E-08");
+        assert_eq!(fmt_e19(123.456).unwrap(), " 0.123456000000E+03");
+        // rounding up to the next power of ten
+        assert_eq!(fmt_e19(9.9999999999999e-5).unwrap(), " 0.100000000000E-03");
+    }
+
+    #[test]
+    fn e19_rejects_non_finite_values() {
+        for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(matches!(fmt_e19(v), Err(FormattingError::NonFiniteValue)));
+        }
+    }
     #[test]
     fn test_is_new_epoch() {
         let c = "AR AREQ 1994 07 14 20 59  0.000000  6   -0.123456789012E+00 -0.123456789012E+01";

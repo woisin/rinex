@@ -201,6 +201,9 @@ pub enum FormattingError {
 
     #[error("nav: missing grid defs")]
     NoGridDefinition,
+
+    #[error("clock: cannot format a non finite value (NaN or infinity)")]
+    NonFiniteValue,
 }
 
 /// General error (processing, analysis..)
