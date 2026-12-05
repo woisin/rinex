@@ -506,6 +506,7 @@ impl std::str::FromStr for Observable {
             "WS" => Ok(Self::WindSpeed),
             "RI" => Ok(Self::RainIncrement),
             "HI" => Ok(Self::HailIndicator),
+            "X1" => Ok(Self::ChannelNumber(content.to_string())),
             _ => {
                 let len = content.len();
                 if len > 1 && len < 4 {
