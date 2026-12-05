@@ -876,7 +876,9 @@ impl Header {
          * Handles DORIS measurement special case,
          * offset from TAI, that we will convert back to TAI later
          */
-        if !rem.is_empty() && rem != "DOR" {
+        if rem == "QZS" {
+            ts = TimeScale::QZSST;
+        } else if !rem.is_empty() && rem != "DOR" {
             ts = TimeScale::from_str(rem.trim())?;
         }
 
