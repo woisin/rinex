@@ -439,6 +439,15 @@ fn parse_signals_v2(
 
         if num_obs < MAX_OBSERVABLES_LINE {
             obs_ptr += MAX_OBSERVABLES_LINE - num_obs;
+
+            // trailing observables left blank also conclude this vehicle
+            if sv_identified && obs_ptr >= observables.len() {
+                sv_identified = false;
+                obs_identified = false;
+                if sv_ptr == systems_str_len {
+                    return;
+                }
+            }
         }
     } // for all lines provided
 }
@@ -793,7 +802,8 @@ G30R01R02R03R08R09R15R16R17R18R19R24
                 ("GLO", "L1,    L2,    C1,    P1,    P2,    P1,    P2"),
             ],
             "2019-03-12T16:36:00 GPST",
-            50,
+            // all 15 satellites: R04 only has L1 and C1
+            58,
             "2019-03-12T16:36:00 GPST",
             EpochFlag::Ok,
             None,
@@ -831,11 +841,39 @@ G30R01R02R03R08R09R15R16R17R18R19R24
                 ("GLO", "L1,    L2,    C1,    P1,    P2,    P1,    P2"),
             ],
             "1995-03-12T16:36:00 GPST",
-            50,
+            // all 15 satellites: R04 only has L1 and C1
+            58,
             "1995-03-12T16:36:00 GPST",
             EpochFlag::Ok,
             None,
             vec![],
         );
+    }
+}
+
+#[cfg(test)]
+mod trailing_blank_test {
+    use super::*;
+
+    /// A blank observable ending the last line of a satellite must not drop
+    /// the satellites which follow.
+    #[test]
+    fn rinex2_trailing_blank_observable() {
+        let observables: Vec<Observable> = ["L1", "L2", "C1", "P2", "P1", "S1", "S2"]
+            .iter()
+            .map(|c| Observable::from_str(c).unwrap())
+            .collect();
+        let head = HashMap::from([
+            (Constellation::GPS, observables.clone()),
+            (Constellation::Glonass, observables),
+        ]);
+        let content = " 118109812.316 7                  22063904.523
+        45.000
+ 116232520.977 7  90570819.89045  22118310.844    22118312.994    22118309.562
+        44.000          30.0004";
+        let mut signals = Vec::new();
+        parse_signals_v2("R03G20", 6, Some(Constellation::Mixed), &head, content.lines(), &mut signals);
+        assert_eq!(signals.iter().filter(|s| s.sv.prn == 3).count(), 3);
+        assert_eq!(signals.iter().filter(|s| s.sv.prn == 20).count(), 7);
     }
 }
